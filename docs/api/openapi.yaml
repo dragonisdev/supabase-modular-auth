@@ -73,6 +73,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -104,6 +108,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -125,6 +133,10 @@ paths:
           $ref: "#/components/responses/LogoutSuccess"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -154,6 +166,10 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -184,6 +200,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -345,6 +365,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -383,6 +407,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -415,6 +443,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -453,6 +485,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -485,6 +521,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -523,6 +563,10 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedMediaType"
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "429":
@@ -554,13 +598,13 @@ paths:
           required: false
           schema:
             type: string
-            maxLength: 128
+            format: uuid
         - name: targetUserId
           in: query
           required: false
           schema:
             type: string
-            maxLength: 128
+            format: uuid
       responses:
         "200":
           $ref: "#/components/responses/AdminAuditLogsSuccess"
@@ -606,7 +650,7 @@ components:
       description: Supabase user identifier.
       schema:
         type: string
-        minLength: 1
+        format: uuid
     Page:
       name: page
       in: query
@@ -824,6 +868,18 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/AdminAuditLogsResponse"
+    PayloadTooLarge:
+      description: Request body or parameter count exceeds the configured limit.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnsupportedMediaType:
+      description: Request charset or content encoding is unsupported.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
     BadRequest:
       description: Request validation failed.
       headers:
@@ -883,7 +939,7 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     ServiceUnavailable:
-      description: Session validation is temporarily unavailable; auth cookies are preserved.
+      description: Authentication, administrative operations or durable audit persistence is temporarily unavailable. Administrative results may require reconciliation before retrying; auth cookies are preserved.
       headers:
         X-Request-ID:
           $ref: "#/components/headers/RequestId"
@@ -1265,7 +1321,7 @@ components:
           maxItems: 100
           items:
             type: string
-            minLength: 1
+            format: uuid
         action:
           type: string
           enum: [ban, unban, delete]

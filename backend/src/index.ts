@@ -1,4 +1,5 @@
 import App from "./app.js";
+import adminAuditService from "./services/admin-audit.service.js";
 import { rateLimitStoreService } from "./services/rate-limit.service.js";
 import * as SecurityLogger from "./utils/logger.js";
 
@@ -30,7 +31,7 @@ const shutdown = (signal: string): void => {
       return;
     }
 
-    process.exit(0);
+    void adminAuditService.drain().then(() => process.exit(0));
   });
 };
 
@@ -44,12 +45,12 @@ process.on("SIGINT", () => {
 });
 
 process.on("unhandledRejection", (reason: Error) => {
-  console.error("Unhandled Rejection:", reason);
+  SecurityLogger.logError(normalizeError(reason), undefined, { operation: "unhandled_rejection" });
   process.exit(1);
 });
 
 process.on("uncaughtException", (error: Error) => {
-  console.error("Uncaught Exception:", error);
+  SecurityLogger.logError(normalizeError(error), undefined, { operation: "uncaught_exception" });
   process.exit(1);
 });
 

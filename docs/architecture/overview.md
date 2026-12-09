@@ -37,6 +37,6 @@ Express rate limiters
 
 - There is no product-specific schema or branding.
 - User/admin roles exist, but substantive multi-tenant membership and tenant-owned product tables do not yet exist.
-- Redis coordinates rate-limit counters across instances, but process-local lockout state, OAuth PKCE state, and the audit fallback still limit safe backend scaling to one replica.
+- Redis coordinates rate-limit counters across instances, but process-local lockout and OAuth PKCE state still limit safe backend scaling to one replica.
 
 See [Backend](backend.md), [Frontend](frontend.md), and [Authentication](authentication.md) for component details.

@@ -17,6 +17,7 @@ catalog:
 lockfileIncludeTarballUrl: true
 
 overrides:
+  cross-spawn: 7.1.1
   "@tailwindcss/postcss>postcss": 8.5.26
   path-to-regexp: 8.4.0
   tinypool: 2.1.2

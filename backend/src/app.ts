@@ -139,7 +139,7 @@ class App {
             return callback(null, true);
           }
 
-          SecurityLogger.warn(`CORS rejected origin: ${origin}`);
+          SecurityLogger.warn("CORS rejected origin");
           return callback(new Error("CORS: Not allowed"));
         },
         credentials: true,

@@ -97,7 +97,7 @@ Follow [Railway deployment](deployment/railway.md) for exact commands and variab
 - Set the backend to a fixed internal `PORT=3000` and healthcheck `/health`.
 - Set `FRONTEND_PROXY_TARGET` before the frontend build; rewrites are compiled during `next build`.
 - Leave `NEXT_PUBLIC_API_BASE_URL` unset.
-- Keep one backend replica until the remaining process-local lockout, OAuth PKCE, and audit fallback state is moved.
+- Keep one backend replica until the remaining process-local lockout and OAuth PKCE state is moved.
 
 Railway documents [shared monorepo deployment](https://docs.railway.com/deployments/monorepo), [private networking](https://docs.railway.com/networking/private-networking), and [deployment healthchecks](https://docs.railway.com/deployments/healthchecks).
 
@@ -161,7 +161,7 @@ See [Admin access](operations/admin-access.md) for the short operational referen
 
 Never commit a real user UUID, and never auto-promote users through seed data.
 
-The audit-log migration must be present before treating the admin audit feed as durable. Without it, the current service can fall back to process memory.
+The existing audit-log migration must be present before administrative writes are enabled. Audit persistence fails closed; no process-memory fallback is used. See [audit recovery](decisions/0002-durable-admin-audit-intents.md).
 
 ## Verification checklist
 
@@ -178,4 +178,4 @@ The audit-log migration must be present before treating the admin audit feed as 
 
 ## Scaling boundary
 
-Run one backend replica for now. Redis shares rate-limit counters, but account lockout state, OAuth PKCE state, and the audit fallback still include process-local storage. Move each remaining boundary to shared or durable storage before horizontal scaling.
+Run one backend replica for now. Redis shares rate-limit counters, but account lockout and OAuth PKCE state still include process-local storage. Move each remaining boundary to shared or durable storage before horizontal scaling.

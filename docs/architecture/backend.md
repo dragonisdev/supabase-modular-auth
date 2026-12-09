@@ -12,7 +12,7 @@ middleware -> route -> controller -> service -> Supabase
 - `middleware/` applies request IDs, security headers, CORS, body limits, CSRF, authentication, authorization, and normalized errors.
 - `routes/` defines the public, protected, and admin HTTP surface.
 - `controllers/` coordinates validation and response behavior.
-- `services/` owns Supabase clients, session refresh, lockout state, and audit persistence.
+- `services/` owns Supabase clients, session refresh, lockout state.
 - `validators/` adds server-only validation such as stronger password scoring.
 - `utils/` centralizes cookies, logging, errors, and response envelopes.
 
@@ -33,7 +33,7 @@ Before listening for HTTP traffic, the backend verifies the Redis rate-limit sto
 
 ## State and scaling
 
-Rate-limit counters are shared through Redis and therefore remain consistent across backend instances. Account lockout, OAuth PKCE state, and the audit fallback can still be process-local, so keep one backend replica until those remaining boundaries move to shared or durable storage. See the [Redis rate-limiting decision](../decisions/0001-redis-rate-limiting.md).
+Rate-limit counters are shared through Redis and therefore remain consistent across backend instances. Account lockout and OAuth PKCE state can still be process-local, so keep one backend replica until those remaining boundaries move to shared or durable storage. See the [Redis rate-limiting decision](../decisions/0001-redis-rate-limiting.md).
 
 ## API and data
 

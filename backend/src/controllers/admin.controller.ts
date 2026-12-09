@@ -1,12 +1,14 @@
 import type { AdminBulkActionResult, AdminUser } from "@supabase-modular-auth/types";
 import type { Request, Response, NextFunction } from "express";
 
+import { z } from "zod";
+
 import type { AuthenticatedRequest } from "../middleware/auth.middleware.js";
 
 import config from "../config/env.js";
-import adminAuditService from "../services/admin-audit.service.js";
+import adminAuditService, { type AdminAuditInput } from "../services/admin-audit.service.js";
 import SupabaseService from "../services/supabase.service.js";
-import { AuthError, ErrorCode, ValidationError } from "../utils/errors.js";
+import { AuthError, ErrorCode, ServiceUnavailableError, ValidationError } from "../utils/errors.js";
 import { successResponse } from "../utils/response.js";
 import {
   auditQuerySchema,
@@ -53,17 +55,26 @@ class UserDirectoryCache {
   private scanComplete = false;
   private lastRefreshAt = 0;
   private fetchInFlight: Promise<void> | null = null;
+  private generation = 0;
 
-  private invalidateIfExpired(): void {
-    if (Date.now() - this.lastRefreshAt <= USER_CACHE_TTL_MS) {
-      return;
-    }
-
+  invalidate(): void {
+    this.generation++;
     this.usersById.clear();
     this.nextPage = 1;
     this.total = 0;
     this.scanComplete = false;
     this.lastRefreshAt = 0;
+  }
+
+  private invalidateIfExpired(): void {
+    if (this.fetchInFlight) {
+      return;
+    }
+    if (Date.now() - this.lastRefreshAt <= USER_CACHE_TTL_MS) {
+      return;
+    }
+
+    this.invalidate();
   }
 
   private async fetchNextPage(): Promise<void> {
@@ -76,6 +87,7 @@ class UserDirectoryCache {
       return;
     }
 
+    const generation = this.generation;
     this.fetchInFlight = (async () => {
       const adminClient = SupabaseService.getAdminClient();
       const { data, error } = await adminClient.auth.admin.listUsers({
@@ -85,6 +97,10 @@ class UserDirectoryCache {
 
       if (error) {
         throw new AuthError("Unable to list users", ErrorCode.SERVICE_UNAVAILABLE);
+      }
+
+      if (generation !== this.generation) {
+        return;
       }
 
       const pageData = data as UserListResponseData;
@@ -152,7 +168,8 @@ const normalizeBanState = (
 
 const mapAdminUser = (user: UserRecord): AdminUser => {
   const appMetadata = user.app_metadata;
-  const role = typeof appMetadata?.role === "string" ? appMetadata.role : "user";
+  const isAdmin = appMetadata?.role === "admin" || appMetadata?.is_admin === true;
+  const role = isAdmin ? "admin" : "user";
   const banState = normalizeBanState(appMetadata);
 
   return {
@@ -160,7 +177,7 @@ const mapAdminUser = (user: UserRecord): AdminUser => {
     email: user.email || "",
     username: typeof user.user_metadata?.username === "string" ? user.user_metadata.username : null,
     role,
-    is_admin: typeof appMetadata?.is_admin === "boolean" ? appMetadata.is_admin : role === "admin",
+    is_admin: isAdmin,
     banned: banState.banned,
     ban_reason: typeof appMetadata?.ban_reason === "string" ? appMetadata.ban_reason : null,
     ban_expires_at: banState.banExpiresAt,
@@ -231,12 +248,29 @@ const filterUsers = (
 };
 
 export class AdminController {
+  private audited<T>(
+    input: AdminAuditInput,
+    operation: () => Promise<T>,
+    outcome?: (value: T) => Partial<Pick<AdminAuditInput, "targetUserId" | "targetEmail">>,
+  ): Promise<T> {
+    return adminAuditService.run(
+      input,
+      async () => {
+        try {
+          return await operation();
+        } finally {
+          userDirectoryCache.invalidate();
+        }
+      },
+      outcome,
+    );
+  }
   private getUserIdParam(req: Request): string {
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
 
-    if (!id) {
-      throw new ValidationError("User id is required");
+    if (!z.uuid().safeParse(id).success) {
+      throw new ValidationError("A valid user id is required");
     }
 
     return id;
@@ -370,63 +404,60 @@ export class AdminController {
       const anonClient = SupabaseService.getClient();
       const adminClient = SupabaseService.getAdminClient();
 
-      // Use standard signup flow so Supabase sends verification email by default.
-      const { data: signUpData, error: signUpError } = await anonClient.auth.signUp({
-        email,
-        password,
-        options: {
-          emailRedirectTo: `${config.FRONTEND_URL}/auth/verify`,
-          data: username ? { username } : undefined,
-        },
-      });
-
-      if (signUpError || !signUpData.user) {
-        adminAuditService.addLog({
-          actorUserId: actor.actorId,
-          actorEmail: actor.actorEmail,
-          action: "USER_CREATE",
-          targetEmail: email,
-          status: "failed",
-          metadata: { error: signUpError?.message || "unknown" },
-          req,
-        });
-        throw new AuthError("Failed to create user", ErrorCode.SERVICE_UNAVAILABLE);
-      }
-
-      const { data, error } = await adminClient.auth.admin.updateUserById(signUpData.user.id, {
-        email_confirm: emailConfirmed,
-        app_metadata: {
-          role,
-          is_admin: role === "admin",
-          banned: false,
-          ban_reason: null,
-          ban_expires_at: null,
-        },
-      });
-
-      if (error || !data.user) {
-        adminAuditService.addLog({
-          actorUserId: actor.actorId,
-          actorEmail: actor.actorEmail,
-          action: "USER_CREATE",
-          targetEmail: email,
-          status: "failed",
-          metadata: { error: error?.message || "unknown" },
-          req,
-        });
-        throw new AuthError("Failed to create user", ErrorCode.SERVICE_UNAVAILABLE);
-      }
-
-      adminAuditService.addLog({
+      const audit = {
         actorUserId: actor.actorId,
         actorEmail: actor.actorEmail,
-        action: "USER_CREATE",
-        targetUserId: data.user.id,
-        targetEmail: data.user.email || email,
-        status: "success",
-        metadata: { role, verificationEmailSent: !emailConfirmed },
+        targetEmail: email,
         req,
-      });
+      };
+      // Preserve Supabase's verification email flow; record each stage separately.
+      const created = await this.audited(
+        { ...audit, action: "USER_CREATE_SIGNUP" },
+        async () => {
+          const { data, error } = await anonClient.auth.signUp({
+            email,
+            password,
+            options: {
+              emailRedirectTo: `${config.FRONTEND_URL}/auth/verify`,
+              data: username ? { username } : undefined,
+            },
+          });
+          if (error || !data.user) {
+            throw new ServiceUnavailableError();
+          }
+          return data.user;
+        },
+        (user) => ({ targetUserId: user.id }),
+      );
+      const user = await this.audited(
+        {
+          ...audit,
+          action: "USER_CREATE",
+          targetUserId: created.id,
+          metadata: {
+            stage: "configure",
+            completedStage: "signup",
+            role,
+            verificationEmailSent: !emailConfirmed,
+          },
+        },
+        async () => {
+          const { data, error } = await adminClient.auth.admin.updateUserById(created.id, {
+            email_confirm: emailConfirmed,
+            app_metadata: {
+              role,
+              is_admin: role === "admin",
+              banned: false,
+              ban_reason: null,
+              ban_expires_at: null,
+            },
+          });
+          if (error || !data.user) {
+            throw new ServiceUnavailableError();
+          }
+          return data.user;
+        },
+      );
 
       successResponse(
         res,
@@ -434,7 +465,7 @@ export class AdminController {
           ? "User created"
           : "User created. A verification email has been sent to the user.",
         {
-          user: mapAdminUser(data.user as UserRecord),
+          user: mapAdminUser(user as UserRecord),
         },
         201,
       );
@@ -479,6 +510,10 @@ export class AdminController {
 
       if (parsed.data.banned === false && parsed.data.banExpiresAt) {
         throw new ValidationError("Ban expiry can only be set when banned is true");
+      }
+
+      if (parsed.data.banExpiresAt && Date.parse(parsed.data.banExpiresAt) <= Date.now()) {
+        throw new ValidationError("Ban expiry must be in the future");
       }
 
       const updatePayload: {
@@ -546,9 +581,17 @@ export class AdminController {
             ? parsed.data.banned
             : existingAppMetadata.banned === true;
 
+        if (!nextBanned && (parsed.data.banReason || parsed.data.banExpiresAt)) {
+          throw new ValidationError("Ban details require a banned account");
+        }
+
         updatePayload.app_metadata = {
           ...existingAppMetadata,
-          ...(parsed.data.role ? { role: parsed.data.role } : {}),
+          ...(parsed.data.role
+            ? { role: parsed.data.role }
+            : parsed.data.isAdmin !== undefined
+              ? { role: parsed.data.isAdmin ? "admin" : "user" }
+              : {}),
           ...(derivedIsAdmin !== undefined ? { is_admin: derivedIsAdmin } : {}),
           ...(parsed.data.banned !== undefined ? { banned: parsed.data.banned } : {}),
           ...(nextBanned
@@ -574,34 +617,26 @@ export class AdminController {
       }
 
       const adminClient = SupabaseService.getAdminClient();
-      const { data, error } = await adminClient.auth.admin.updateUserById(id, updatePayload);
-
-      if (error || !data.user) {
-        adminAuditService.addLog({
+      const user = await this.audited(
+        {
           actorUserId: actor.actorId,
           actorEmail: actor.actorEmail,
           action: "USER_UPDATE",
           targetUserId: id,
-          status: "failed",
-          metadata: { error: error?.message || "unknown" },
+          metadata: { updatedFields: Object.keys(updatePayload) },
           req,
-        });
-        throw new AuthError("Failed to update user", ErrorCode.SERVICE_UNAVAILABLE);
-      }
-
-      adminAuditService.addLog({
-        actorUserId: actor.actorId,
-        actorEmail: actor.actorEmail,
-        action: "USER_UPDATE",
-        targetUserId: id,
-        targetEmail: data.user.email || null,
-        status: "success",
-        metadata: { updatedFields: Object.keys(updatePayload) },
-        req,
-      });
+        },
+        async () => {
+          const { data, error } = await adminClient.auth.admin.updateUserById(id, updatePayload);
+          if (error || !data.user) {
+            throw new ServiceUnavailableError();
+          }
+          return data.user;
+        },
+      );
 
       successResponse(res, "User updated", {
-        user: mapAdminUser(data.user as UserRecord),
+        user: mapAdminUser(user as UserRecord),
       });
     } catch (error) {
       next(error);
@@ -618,29 +653,21 @@ export class AdminController {
       }
 
       const adminClient = SupabaseService.getAdminClient();
-      const { error } = await adminClient.auth.admin.deleteUser(id, false);
-
-      if (error) {
-        adminAuditService.addLog({
+      await this.audited(
+        {
           actorUserId: actor.actorId,
           actorEmail: actor.actorEmail,
           action: "USER_DELETE",
           targetUserId: id,
-          status: "failed",
-          metadata: { error: error.message },
           req,
-        });
-        throw new AuthError("Failed to delete user", ErrorCode.SERVICE_UNAVAILABLE);
-      }
-
-      adminAuditService.addLog({
-        actorUserId: actor.actorId,
-        actorEmail: actor.actorEmail,
-        action: "USER_DELETE",
-        targetUserId: id,
-        status: "success",
-        req,
-      });
+        },
+        async () => {
+          const { error } = await adminClient.auth.admin.deleteUser(id, false);
+          if (error) {
+            throw new ServiceUnavailableError();
+          }
+        },
+      );
 
       successResponse(res, "User deleted");
     } catch (error) {
@@ -662,25 +689,26 @@ export class AdminController {
         throw new ValidationError("Invalid ban payload", parsed.error.issues);
       }
 
-      const updatedUser = await this.updateBanState(id, {
-        banned: true,
-        reason: parsed.data.reason,
-        expiresAt: parsed.data.expiresAt || null,
-      });
-
-      adminAuditService.addLog({
-        actorUserId: actor.actorId,
-        actorEmail: actor.actorEmail,
-        action: "USER_BAN",
-        targetUserId: id,
-        targetEmail: updatedUser.email || null,
-        reason: parsed.data.reason,
-        status: "success",
-        metadata: {
-          expiresAt: parsed.data.expiresAt || null,
+      if (parsed.data.expiresAt && Date.parse(parsed.data.expiresAt) <= Date.now()) {
+        throw new ValidationError("Ban expiry must be in the future");
+      }
+      const updatedUser = await this.audited(
+        {
+          actorUserId: actor.actorId,
+          actorEmail: actor.actorEmail,
+          action: "USER_BAN",
+          targetUserId: id,
+          reason: parsed.data.reason,
+          metadata: { expiresAt: parsed.data.expiresAt ?? null },
+          req,
         },
-        req,
-      });
+        () =>
+          this.updateBanState(id, {
+            banned: true,
+            reason: parsed.data.reason,
+            expiresAt: parsed.data.expiresAt ?? null,
+          }),
+      );
 
       successResponse(res, "User banned", {
         user: mapAdminUser(updatedUser),
@@ -695,19 +723,16 @@ export class AdminController {
       const actor = this.ensureActor(req as AuthenticatedRequest);
       const id = this.getUserIdParam(req);
 
-      const updatedUser = await this.updateBanState(id, {
-        banned: false,
-      });
-
-      adminAuditService.addLog({
-        actorUserId: actor.actorId,
-        actorEmail: actor.actorEmail,
-        action: "USER_UNBAN",
-        targetUserId: id,
-        targetEmail: updatedUser.email || null,
-        status: "success",
-        req,
-      });
+      const updatedUser = await this.audited(
+        {
+          actorUserId: actor.actorId,
+          actorEmail: actor.actorEmail,
+          action: "USER_UNBAN",
+          targetUserId: id,
+          req,
+        },
+        () => this.updateBanState(id, { banned: false }),
+      );
 
       successResponse(res, "User unbanned", {
         user: mapAdminUser(updatedUser),
@@ -728,88 +753,57 @@ export class AdminController {
 
       const { userIds, action, reason, expiresAt } = parsed.data;
 
+      if (action === "ban" && expiresAt && Date.parse(expiresAt) <= Date.now()) {
+        throw new ValidationError("Ban expiry must be in the future");
+      }
+      if (action !== "unban" && userIds.includes(actor.actorId)) {
+        throw new ValidationError("You cannot ban or delete your own account");
+      }
       const adminClient = SupabaseService.getAdminClient();
-
-      const operationResults = await Promise.all(
-        userIds.map(async (userId) => {
-          try {
-            if (action === "delete") {
-              if (userId === actor.actorId) {
-                return {
-                  ok: false as const,
-                  userId,
-                  message: "You cannot delete your own account",
-                };
+      const failures: AdminBulkActionResult["failures"] = [];
+      let successCount = 0;
+      // Sequential, independently audited calls bound concurrency and expose partial outcomes.
+      for (const userId of userIds) {
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- Bound provider concurrency and acknowledge each account separately.
+          await this.audited(
+            {
+              actorUserId: actor.actorId,
+              actorEmail: actor.actorEmail,
+              action: "USER_BULK_" + action.toUpperCase(),
+              targetUserId: userId,
+              reason,
+              req,
+            },
+            async () => {
+              if (action === "delete") {
+                const { error } = await adminClient.auth.admin.deleteUser(userId, false);
+                if (error) {
+                  throw new ServiceUnavailableError();
+                }
+              } else {
+                await this.updateBanState(userId, {
+                  banned: action === "ban",
+                  reason,
+                  expiresAt: expiresAt ?? null,
+                });
               }
-
-              const { error } = await adminClient.auth.admin.deleteUser(userId, false);
-              if (error) {
-                throw new Error(error.message);
-              }
-            }
-
-            if (action === "ban") {
-              if (userId === actor.actorId) {
-                return {
-                  ok: false as const,
-                  userId,
-                  message: "You cannot ban your own account",
-                };
-              }
-
-              await this.updateBanState(userId, {
-                banned: true,
-                reason: reason || "No reason provided",
-                expiresAt: expiresAt || null,
-              });
-            }
-
-            if (action === "unban") {
-              await this.updateBanState(userId, { banned: false });
-            }
-
-            return { ok: true as const, userId };
-          } catch (bulkError) {
-            return {
-              ok: false as const,
-              userId,
-              message: bulkError instanceof Error ? bulkError.message : "Unknown error",
-            };
-          }
-        }),
-      );
-
-      const failures = operationResults
-        .filter((result) => !result.ok)
-        .map((result) => ({
-          userId: result.userId,
-          message: result.message,
-        }));
-
-      const successCount = operationResults.filter((result) => result.ok).length;
-
+            },
+          );
+          successCount++;
+        } catch {
+          failures.push({
+            userId,
+            message: "Action failed or outcome uncertain. Inspect the audit trail before retrying.",
+          });
+        }
+      }
       const result: AdminBulkActionResult = {
         action,
         successCount,
         failureCount: failures.length,
         failures,
       };
-
-      adminAuditService.addLog({
-        actorUserId: actor.actorId,
-        actorEmail: actor.actorEmail,
-        action: "USER_BULK_ACTION",
-        status: failures.length > 0 ? "failed" : "success",
-        reason,
-        metadata: {
-          action,
-          requestedCount: userIds.length,
-          successCount,
-          failureCount: failures.length,
-          expiresAt: expiresAt || null,
-        },
-        req,
-      });
 
       if (failures.length > 0) {
         successResponse(res, "Bulk action completed with partial failures", result, 207);
