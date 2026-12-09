@@ -72,7 +72,7 @@ export const adminBanUserSchema = z.object({
 });
 
 export const adminBulkActionSchema = z.object({
-  userIds: z.array(z.string().min(1)).min(1).max(100),
+  userIds: z.array(z.uuid()).min(1).max(100),
   action: z.enum(["ban", "unban", "delete"]),
   reason: z.string().trim().min(1).max(300).optional(),
   expiresAt: z.iso.datetime().optional(),
@@ -82,8 +82,8 @@ export const adminAuditQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
   limit: z.coerce.number().int().min(1).max(100).optional().default(20),
   action: z.string().trim().max(80).optional(),
-  actorId: z.string().trim().max(128).optional(),
-  targetUserId: z.string().trim().max(128).optional(),
+  actorId: z.uuid().optional(),
+  targetUserId: z.uuid().optional(),
 });
 
 export interface AdminUser {

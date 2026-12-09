@@ -598,13 +598,13 @@ paths:
           required: false
           schema:
             type: string
-            maxLength: 128
+            format: uuid
         - name: targetUserId
           in: query
           required: false
           schema:
             type: string
-            maxLength: 128
+            format: uuid
       responses:
         "200":
           $ref: "#/components/responses/AdminAuditLogsSuccess"
@@ -650,7 +650,7 @@ components:
       description: Supabase user identifier.
       schema:
         type: string
-        minLength: 1
+        format: uuid
     Page:
       name: page
       in: query
@@ -1321,7 +1321,7 @@ components:
           maxItems: 100
           items:
             type: string
-            minLength: 1
+            format: uuid
         action:
           type: string
           enum: [ban, unban, delete]

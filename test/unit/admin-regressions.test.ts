@@ -165,10 +165,14 @@ describe("admin mutation preflight and audit (SCH-11, SCH-12, SCH-15)", () => {
   it.each([
     ["listUsers", { query: { page: "invalid" } }],
     ["listAuditLogs", { query: { limit: "invalid" } }],
+    ["listAuditLogs", { query: { actorId: "invalid" } }],
+    ["listAuditLogs", { query: { targetUserId: "invalid" } }],
     ["createUser", { body: { email: "invalid", password: "fake-secret" } }],
     ["updateUser", { body: { role: "invalid" } }],
     ["banUser", { body: { expiresAt: "invalid" } }],
     ["bulkAction", { body: { userIds: [], action: "ban" } }],
+    ["bulkAction", { body: { userIds: ["invalid"], action: "delete" } }],
+    ["deleteUser", { params: { id: "invalid" } }],
   ] as const)("returns a safe HTTP 400 for invalid %s input", async (name, input) => {
     const result = await invoke(controller[name].bind(controller), input);
     expect(result).toMatchObject({ status: 400, body: { success: false, error: "INVALID_INPUT" } });

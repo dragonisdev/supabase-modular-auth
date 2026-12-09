@@ -1,6 +1,8 @@
 import type { AdminBulkActionResult, AdminUser } from "@supabase-modular-auth/types";
 import type { Request, Response, NextFunction } from "express";
 
+import { z } from "zod";
+
 import type { AuthenticatedRequest } from "../middleware/auth.middleware.js";
 
 import config from "../config/env.js";
@@ -267,8 +269,8 @@ export class AdminController {
     const rawId = req.params.id;
     const id = Array.isArray(rawId) ? rawId[0] : rawId;
 
-    if (!id) {
-      throw new ValidationError("User id is required");
+    if (!z.uuid().safeParse(id).success) {
+      throw new ValidationError("A valid user id is required");
     }
 
     return id;

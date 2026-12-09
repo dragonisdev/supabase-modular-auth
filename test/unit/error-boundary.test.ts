@@ -1,10 +1,10 @@
 import type { Request, Response } from "express";
 
+import { adminRoleSchema } from "@supabase-modular-auth/types";
 import express from "express";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Socket } from "node:net";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { z } from "zod";
 
 import { errorHandler } from "../../backend/src/middleware/error.middleware.ts";
 import {
@@ -106,9 +106,7 @@ describe("safe error boundary (SCH-10, SCH-15)", () => {
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(secret);
   });
   it("normalizes raw Zod errors without exposing submitted values or custom issue text", () => {
-    const parsed = z
-      .object({ password: z.literal("accepted", { error: secret }) })
-      .safeParse({ password: secret });
+    const parsed = adminRoleSchema.refine(() => false, { message: secret }).safeParse("admin");
     if (parsed.success) {
       throw new Error("Expected invalid input");
     }
