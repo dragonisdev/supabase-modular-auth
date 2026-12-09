@@ -19,6 +19,8 @@ export function log(event: SecurityLogEvent): void {
     JSON.stringify({
       level: "security",
       ...event,
+      userAgent: undefined,
+      details: event.details ? sanitizeContext(event.details) : undefined,
     }),
   );
 }
@@ -82,10 +84,8 @@ export function logError(error: Error, req?: Request, context?: Record<string, u
   const errorInfo: Record<string, unknown> = {
     level: "error",
     timestamp: new Date().toISOString(),
-    name: error.name,
-    message: error.message,
-    // Only include stack traces in development
-    ...(process.env.NODE_ENV === "development" && { stack: error.stack }),
+    name: safeErrorName(error.name),
+    message: "Request failed",
   };
 
   // Add request context if available (but filter sensitive data)
@@ -93,8 +93,8 @@ export function logError(error: Error, req?: Request, context?: Record<string, u
     errorInfo.requestId = req.id;
     errorInfo.ip = req.ip;
     errorInfo.method = req.method;
-    errorInfo.url = req.originalUrl;
-    errorInfo.userAgent = req.get("User-Agent");
+    // Route templates retain useful context without query values or dynamic path segments.
+    errorInfo.route = typeof req.route?.path === "string" ? req.route.path : "unmatched";
   }
 
   // Add additional context (but sanitize sensitive data)
@@ -103,31 +103,21 @@ export function logError(error: Error, req?: Request, context?: Record<string, u
     errorInfo.context = sanitizedContext;
   }
 
-  // Handle specific error types
-  if ("cause" in error && error.cause) {
-    errorInfo.cause = {
-      name: (error.cause as Error).name,
-      message: (error.cause as Error).message,
-      code: (error.cause as { code?: string }).code,
-    };
-  }
-
   // Handle Supabase/fetch errors
   if (error.name === "AuthRetryableFetchError" || error.message === "fetch failed") {
     errorInfo.errorType = "SUPABASE_CONNECTION_ERROR";
     errorInfo.isRetryable = true;
 
     if ("status" in error) {
-      errorInfo.httpStatus = (error as { status?: number }).status;
-    }
-
-    if ("code" in error) {
-      errorInfo.errorCode = (error as { code?: string }).code;
+      const status = (error as { status?: unknown }).status;
+      if (typeof status === "number" && Number.isFinite(status)) {
+        errorInfo.httpStatus = status;
+      }
     }
   }
 
   // Handle timeout errors specifically
-  if (error.message.includes("timeout") || error.message.includes("CONNECT_TIMEOUT")) {
+  if (error.message?.includes("timeout") || error.message?.includes("CONNECT_TIMEOUT")) {
     errorInfo.errorType = "CONNECTION_TIMEOUT";
     errorInfo.troubleshooting = {
       suggestions: [
@@ -145,25 +135,70 @@ export function logError(error: Error, req?: Request, context?: Record<string, u
 /**
  * Sanitize context to remove sensitive information
  */
+function safeErrorName(name: string): string {
+  return [
+    "Error",
+    "AppError",
+    "SyntaxError",
+    "TypeError",
+    "ZodError",
+    "AbortError",
+    "AuthApiError",
+    "AuthRetryableFetchError",
+  ].includes(name)
+    ? name
+    : "Error";
+}
+
+/** Only explicitly recognized diagnostic values may cross the log boundary. */
 function sanitizeContext(context: Record<string, unknown>): Record<string, unknown> {
-  const sanitized: Record<string, unknown> = {};
-  const sensitiveKeys = ["password", "token", "secret", "key", "auth", "credential"];
-
-  Object.entries(context).forEach(([key, value]) => {
-    const keyLower = key.toLowerCase();
-    const hasSensitiveKey = sensitiveKeys.some((sensitive) => keyLower.includes(sensitive));
-
-    if (hasSensitiveKey) {
-      sanitized[key] = "[REDACTED]";
-    } else if (typeof value === "string" && value.length > 100) {
-      // Truncate very long strings
-      sanitized[key] = `${value.substring(0, 100)}... [TRUNCATED]`;
-    } else {
-      sanitized[key] = value;
-    }
-  });
-
-  return sanitized;
+  const allowedStrings: Record<string, readonly string[]> = {
+    operation: [
+      "login",
+      "logout",
+      "registration",
+      "forgot-password",
+      "reset-password",
+      "google-callback",
+      "backend_startup",
+      "http_server_shutdown",
+      "unhandled_rejection",
+      "uncaught_exception",
+    ],
+    middleware: ["authenticate", "errorHandler"],
+    signal: ["SIGTERM", "SIGINT"],
+    transport: ["tcp", "rest"],
+    remoteRevocation: ["not_attempted", "succeeded", "failed"],
+    reason: [
+      "Invalid credentials",
+      "No session returned",
+      "UNKNOWN",
+      "CONNECTION_CLOSED",
+      "CONNECTION_REFUSED",
+      "CONNECTION_RESET",
+      "DNS_ERROR",
+      "TIMEOUT",
+      "AUTHENTICATION_FAILED",
+      "COMMAND_FAILED",
+      "UNKNOWN_REDIS_ERROR",
+    ],
+  };
+  const numericKeys = new Set(["attemptCount", "totalLockouts", "httpStatus"]);
+  const booleanKeys = new Set(["isAppError", "isRetryable", "hasCookie", "hasHeader"]);
+  return Object.fromEntries(
+    Object.entries(context).flatMap<[string, unknown]>(([key, value]) => {
+      if (typeof value === "string" && allowedStrings[key]?.includes(value)) {
+        return [[key, value]];
+      }
+      if (typeof value === "number" && Number.isFinite(value) && numericKeys.has(key)) {
+        return [[key, value]];
+      }
+      if (typeof value === "boolean" && booleanKeys.has(key)) {
+        return [[key, value]];
+      }
+      return [];
+    }),
+  );
 }
 
 /**
@@ -206,11 +241,8 @@ export function logRegistrationError(email: string, error: Error, req: Request):
     timestamp: new Date().toISOString(),
     requestId: req.id,
     details: {
-      errorName: error.name,
-      errorCode: (error as { code?: string }).code,
+      errorName: safeErrorName(error.name),
       isRetryable: error.name === "AuthRetryableFetchError" || error.message === "fetch failed",
-      // Only include error message in development
-      ...(process.env.NODE_ENV === "development" && { errorMessage: error.message }),
     },
   });
 

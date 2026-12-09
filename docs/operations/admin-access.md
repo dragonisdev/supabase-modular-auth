@@ -10,3 +10,5 @@ Confirm that the update changes exactly one row. Never commit a real user UUID o
 After bootstrap, the existing admin users screen and backend admin API can promote another user by setting `role` to `admin`; authorization is enforced from server-verified Supabase `app_metadata`.
 
 The planned `superadmin` distinction and long-term delegation rules are recorded in [Admin role delegation](../decisions/admin-role-delegation.md).
+
+Administrative mutations require durable audit persistence before and after each provider operation. A 503 may mean the outcome is uncertain; inspect the account and audit request/attempt IDs before retrying. Creation and bulk actions can leave completed earlier steps. See [audit failure and reconciliation](../decisions/0002-durable-admin-audit-intents.md) for the operator procedure. Audit history has no process-memory fallback.

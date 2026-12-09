@@ -6,7 +6,13 @@ import config from "../config/env.js";
 import lockoutService from "../services/lockout.service.js";
 import sessionService from "../services/session.service.js";
 import SupabaseService from "../services/supabase.service.js";
-import { AuthError, EmailNotVerifiedError, ValidationError, ErrorCode } from "../utils/errors.js";
+import {
+  AppError,
+  AuthError,
+  EmailNotVerifiedError,
+  ValidationError,
+  ErrorCode,
+} from "../utils/errors.js";
 import * as SecurityLogger from "../utils/logger.js";
 import {
   setAuthCookies,
@@ -133,12 +139,15 @@ export class AuthController {
           `register:${email}`,
           clientIp,
         );
-        throw new AuthError(
-          `Too many registration attempts. Try again in ${remainingMinutes} minutes.`,
+        throw new AppError(
+          429,
           ErrorCode.RATE_LIMITED,
+          `Too many registration attempts. Try again in ${remainingMinutes} minutes.`,
         );
       }
 
+      // Reserve the same budget before contacting the provider, regardless of account existence.
+      lockoutService.recordFailedAttempt(`register:${email}`, clientIp);
       const supabase = SupabaseService.createSessionClient();
 
       // Register user with Supabase
@@ -152,9 +161,6 @@ export class AuthController {
       });
 
       if (error) {
-        // Record failed attempt for rate limiting
-        lockoutService.recordFailedAttempt(`register:${email}`, clientIp);
-
         // Handle specific error cases with user-friendly messages
         const errorMessage = error.message?.toLowerCase() || "";
         type SupabaseError = { code?: string; status?: number; name?: string; message?: string };
@@ -197,9 +203,10 @@ export class AuthController {
         }
 
         if (errorCode === "over_email_send_rate_limit") {
-          throw new AuthError(
-            "Too many registration attempts. Please try again later.",
+          throw new AppError(
+            429,
             ErrorCode.RATE_LIMITED,
+            "Too many registration attempts. Please try again later.",
           );
         }
 
@@ -225,9 +232,6 @@ export class AuthController {
       if (!data.user) {
         throw new AuthError("Registration failed");
       }
-
-      // Clear rate limit on successful registration
-      lockoutService.clearAttempts(`register:${email}`, clientIp);
 
       // Log successful registration
       SecurityLogger.logRegistration(email, req);

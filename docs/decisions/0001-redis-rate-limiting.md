@@ -27,7 +27,7 @@ The checked-in Compose stacks include an unexposed, internal-network Redis with 
 - Redis is never browser-accessible and no Redis port is published by Compose.
 - `REDIS_TCP_CONNECTION_URL` and the Upstash REST token are backend-only secrets; external connections use TLS. REST credentials are sent in the Authorization header and redirects are rejected.
 - Redis availability is now part of backend availability. This is intentional: bypassing limits during an outage would weaken brute-force and abuse controls.
-- Rate-limit storage does not make the entire backend horizontally safe. Account lockout, OAuth PKCE state, and the audit fallback remain process-local.
+- Rate-limit storage does not make the entire backend horizontally safe. Account lockout and OAuth PKCE state remain process-local.
 - Counter persistence and backups are unnecessary for this specific dataset. Monitor availability, memory, latency, rejected requests, and evictions instead.
 
 ## Revisit conditions

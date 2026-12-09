@@ -172,7 +172,7 @@ Backend uses **stronger password checks** (`zxcvbn` score >= 3) in `backend/src/
 { "success": false, "error": "ERROR_CODE", "message": "..." }
 ```
 
-Error `details` are only included in development (see `error.middleware.ts`).
+Raw validation details are never returned, including in development (see `error.middleware.ts`).
 
 ---
 

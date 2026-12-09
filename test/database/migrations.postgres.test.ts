@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -184,6 +185,34 @@ describeWithDatabase("Supabase migrations on PostgreSQL", () => {
     await expect(
       client.query("delete from public.admin_audit_logs where id = $1", [id]),
     ).rejects.toThrow(/direct delete is not allowed/i);
+  });
+
+  it("reconciles an unresolved attempt idempotently using only service-role append/read grants", async () => {
+    const attemptId = randomUUID();
+    await client.query(
+      "insert into public.admin_audit_logs (actor_user_id, action, status, metadata) values ($1, 'USER_UPDATE.attempt', 'success', $2::jsonb)",
+      [randomUUID(), JSON.stringify({ attemptId })],
+    );
+    const sql = readFileSync(
+      new URL("../../supabase/queries/admin/reconcile_audit_attempt.sql", import.meta.url),
+      "utf8",
+    )
+      .replace("null::uuid as attempt_id", `'${attemptId}'::uuid as attempt_id`)
+      .replace("null::boolean as verified_applied", "true::boolean as verified_applied");
+    await client.query("set role service_role");
+    try {
+      expect((await client.query(sql)).rowCount).toBe(1);
+      expect((await client.query(sql)).rowCount).toBe(0);
+      expect(
+        (
+          await client.query("select action, status from public.admin_audit_logs where id = $1", [
+            attemptId,
+          ])
+        ).rows,
+      ).toEqual([{ action: "USER_UPDATE", status: "success" }]);
+    } finally {
+      await client.query("reset role");
+    }
   });
 
   it("purges only expired audit records through the retention function", async () => {
